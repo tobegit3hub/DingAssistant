@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 # Minimum interval between ai_streaming calls (seconds) to avoid DingTalk rate limits
 STREAM_THROTTLE_INTERVAL = 0.5
 
+# Only include card components we actually use; the default order includes
+# msgSlider / msgImages / msgTextList which are empty and cause blank previews.
+CARD_ORDER = ["msgTitle", "msgContent", "staticMsgContent", "msgButtons"]
+
 
 class ClaudeAgentHandler(ChatbotHandler):
     """Handle DingTalk messages by forwarding to Claude and streaming back via AI cards."""
@@ -58,6 +62,8 @@ class ClaudeAgentHandler(ChatbotHandler):
             incoming_message,
             title="Claude Assistant",
         )
+        # Remove unused components (msgSlider etc.) from render order
+        card_instance.set_order(CARD_ORDER)
 
         accumulated_text = ""
         last_stream_time = 0.0
@@ -79,6 +85,8 @@ class ClaudeAgentHandler(ChatbotHandler):
                     )
                     last_stream_time = now
 
+            # Set static content so the card preview (消息摘要) is not empty
+            card_instance.static_markdown = accumulated_text
             # Final update
             await asyncio.to_thread(card_instance.ai_finish, accumulated_text)
             logger.info("Response finished for %s (%d chars)", sender, len(accumulated_text))
