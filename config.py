@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 logger = logging.getLogger(__name__)
 
 # Default paths
-MCP_CONFIG_PATH = Path.home() / ".config" / "claude-code" / "mcp.json"
+CLAUDE_JSON_PATH = Path.home() / ".claude.json"
 SETTINGS_PATH = Path.home() / ".claude" / "settings.json"
 SKILL_DIRS = [
     Path.home() / ".claude" / "skills",
@@ -30,7 +30,7 @@ class SkillInfo:
 class AppConfig:
     client_id: str
     client_secret: str
-    mcp_config_path: Path | None = None
+    mcp_servers: dict = field(default_factory=dict)
     model: str | None = None
     skills: list[SkillInfo] = field(default_factory=list)
     system_prompt: str = ""
@@ -92,14 +92,19 @@ def load_config() -> AppConfig:
     client_id = os.getenv("CLIENT_ID", "")
     client_secret = os.getenv("CLIENT_SECRET", "")
 
-    # MCP config
-    mcp_config_path = MCP_CONFIG_PATH if MCP_CONFIG_PATH.exists() else None
-
-    # Model preference from settings.json
+    # Load global config from ~/.claude.json (MCP servers + model)
+    mcp_servers: dict = {}
     model = None
-    settings = _read_json(SETTINGS_PATH)
-    if settings and "model" in settings:
-        model = settings["model"]
+    claude_json = _read_json(CLAUDE_JSON_PATH)
+    if claude_json:
+        mcp_servers = claude_json.get("mcpServers", {})
+        if "model" not in claude_json:
+            # Fall back to ~/.claude/settings.json for model
+            settings = _read_json(SETTINGS_PATH)
+            if settings:
+                model = settings.get("model")
+        else:
+            model = claude_json.get("model")
 
     # Skills
     skills = _discover_skills()
@@ -110,15 +115,15 @@ def load_config() -> AppConfig:
     config = AppConfig(
         client_id=client_id,
         client_secret=client_secret,
-        mcp_config_path=mcp_config_path,
+        mcp_servers=mcp_servers,
         model=model,
         skills=skills,
         system_prompt=system_prompt,
     )
     logger.info(
-        "Config loaded: model=%s, mcp=%s, skills=%d",
+        "Config loaded: model=%s, mcp_servers=%d, skills=%d",
         config.model,
-        config.mcp_config_path,
+        len(config.mcp_servers),
         len(config.skills),
     )
     return config

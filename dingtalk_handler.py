@@ -66,7 +66,7 @@ class ClaudeAgentHandler(ChatbotHandler):
             async for chunk in stream_claude_response(
                 prompt=text_content,
                 system_prompt=self.config.system_prompt,
-                mcp_config_path=self.config.mcp_config_path,
+                mcp_servers=self.config.mcp_servers,
                 model=self.config.model,
             ):
                 accumulated_text += chunk

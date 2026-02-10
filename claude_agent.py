@@ -2,7 +2,6 @@
 
 import logging
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 from claude_agent_sdk import query
 from claude_agent_sdk.types import (
@@ -19,7 +18,7 @@ logger = logging.getLogger(__name__)
 async def stream_claude_response(
     prompt: str,
     system_prompt: str | None = None,
-    mcp_config_path: Path | None = None,
+    mcp_servers: dict | None = None,
     model: str | None = None,
 ) -> AsyncIterator[str]:
     """Stream text chunks from Claude Agent SDK.
@@ -32,8 +31,8 @@ async def stream_claude_response(
         permission_mode="bypassPermissions",
         max_turns=25,
     )
-    if mcp_config_path is not None:
-        options.mcp_servers = str(mcp_config_path)
+    if mcp_servers:
+        options.mcp_servers = mcp_servers
     if model is not None:
         options.model = model
 
