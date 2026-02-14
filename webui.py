@@ -5,9 +5,12 @@ Provides a FastAPI application with:
 - GET /api/chat — SSE endpoint for streaming Claude responses
 """
 
+import asyncio
 import json
 import logging
+import shutil
 
+import httpx
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from starlette.responses import StreamingResponse
@@ -183,6 +186,21 @@ HTML_PAGE = """<!DOCTYPE html>
     flex-shrink: 0;
   }
   #drawer-header h2 { font-size: 16px; font-weight: 600; margin: 0; }
+  #drawer-header .header-actions { display: flex; align-items: center; gap: 10px; }
+  #refresh-btn {
+    background: rgba(255,255,255,0.15);
+    border: 1px solid rgba(255,255,255,0.25);
+    color: #fff;
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  #refresh-btn:hover { background: rgba(255,255,255,0.3); }
+  #refresh-btn.loading { opacity: 0.5; pointer-events: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #refresh-btn.loading::before { content: ''; display: inline-block; width: 12px; height: 12px; border: 2px solid #fff; border-top-color: transparent; border-radius: 50%; animation: spin 0.6s linear infinite; margin-right: 4px; vertical-align: middle; }
   #drawer-close {
     background: none;
     border: none;
@@ -224,12 +242,45 @@ HTML_PAGE = """<!DOCTYPE html>
     padding: 12px 14px;
     margin-bottom: 10px;
   }
+  .config-card .card-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
   .config-card .card-name {
     font-size: 14px;
     font-weight: 600;
     color: #222;
-    margin-bottom: 4px;
   }
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .status-dot.ok { background: #22c55e; box-shadow: 0 0 4px rgba(34,197,94,0.4); }
+  .status-dot.error { background: #ef4444; box-shadow: 0 0 4px rgba(239,68,68,0.4); }
+  .status-dot.unknown { background: #aaa; }
+  .status-badge {
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 4px;
+    font-weight: 500;
+  }
+  .status-badge.ok { background: #dcfce7; color: #166534; }
+  .status-badge.error { background: #fee2e2; color: #991b1b; }
+  .status-badge.unknown { background: #f3f4f6; color: #6b7280; }
+  .card-type {
+    font-size: 11px;
+    color: #fff;
+    background: #8b5cf6;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-weight: 500;
+  }
+  .card-type.http { background: #3b82f6; }
+  .card-type.stdio { background: #8b5cf6; }
   .config-card .card-detail {
     font-size: 12px;
     color: #888;
@@ -257,7 +308,10 @@ HTML_PAGE = """<!DOCTYPE html>
 <div id="drawer">
   <div id="drawer-header">
     <h2>Configuration</h2>
-    <button id="drawer-close" onclick="toggleDrawer()">&times;</button>
+    <div class="header-actions">
+      <button id="refresh-btn" onclick="refreshConfig()" title="Refresh status">&#8635; Refresh</button>
+      <button id="drawer-close" onclick="toggleDrawer()">&times;</button>
+    </div>
   </div>
   <div id="drawer-body">
     <div class="drawer-section" id="section-model"></div>
@@ -396,12 +450,18 @@ msgInput.focus();
 // --- Drawer logic ---
 const drawer = document.getElementById('drawer');
 const overlay = document.getElementById('drawer-overlay');
-let drawerLoaded = false;
+const refreshBtn = document.getElementById('refresh-btn');
 
 function toggleDrawer() {
   const open = drawer.classList.toggle('open');
   overlay.classList.toggle('open', open);
-  if (open && !drawerLoaded) loadConfig();
+  if (open) loadConfig();
+}
+
+async function refreshConfig() {
+  refreshBtn.classList.add('loading');
+  await loadConfig();
+  refreshBtn.classList.remove('loading');
 }
 
 async function loadConfig() {
@@ -409,7 +469,6 @@ async function loadConfig() {
     const res = await fetch('/api/config');
     const data = await res.json();
     renderConfig(data);
-    drawerLoaded = true;
   } catch (e) {
     document.getElementById('drawer-body').innerHTML = '<p style="color:#c00">Failed to load configuration.</p>';
   }
@@ -423,17 +482,30 @@ function renderConfig(data) {
 
   // MCP Servers
   const mcpEl = document.getElementById('section-mcp');
-  let mcpHtml = '<h3>MCP Servers (' + data.mcp_servers.length + ')</h3>';
+  const okCount = data.mcp_servers.filter(s => s.status === 'ok').length;
+  let mcpHtml = '<h3>MCP Servers (' + okCount + '/' + data.mcp_servers.length + ' online)</h3>';
   if (data.mcp_servers.length === 0) {
     mcpHtml += '<span class="empty-hint">No MCP servers configured</span>';
   } else {
     data.mcp_servers.forEach(s => {
-      const cmd = s.command + (s.args.length ? ' ' + s.args.join(' ') : '');
+      const typeCls = s.type === 'http' ? 'http' : 'stdio';
       mcpHtml += '<div class="config-card">' +
-        '<div class="card-name">' + escHtml(s.name) + '</div>' +
-        '<div class="card-detail">' + escHtml(cmd) + '</div>' +
-        (s.env.length ? '<div class="card-detail" style="margin-top:3px">env: ' + escHtml(s.env.join(', ')) + '</div>' : '') +
+        '<div class="card-header">' +
+          '<span class="status-dot ' + s.status + '"></span>' +
+          '<span class="card-name">' + escHtml(s.name) + '</span>' +
+          '<span class="card-type ' + typeCls + '">' + escHtml(s.type) + '</span>' +
+          '<span class="status-badge ' + s.status + '">' + escHtml(s.detail) + '</span>' +
         '</div>';
+      if (s.url) {
+        mcpHtml += '<div class="card-detail">' + escHtml(s.url) + '</div>';
+      }
+      if (s.command) {
+        mcpHtml += '<div class="card-detail">' + escHtml(s.command) + '</div>';
+      }
+      if (s.env && s.env.length) {
+        mcpHtml += '<div class="card-detail" style="margin-top:3px">env: ' + escHtml(s.env.join(', ')) + '</div>';
+      }
+      mcpHtml += '</div>';
     });
   }
   mcpEl.innerHTML = mcpHtml;
@@ -469,22 +541,69 @@ async def index():
     return HTML_PAGE
 
 
+async def _check_mcp_server(name: str, server: dict) -> dict:
+    """Check a single MCP server's availability and return its info with status."""
+    server_type = server.get("type", "stdio")
+    info = {
+        "name": name,
+        "type": server_type,
+        "status": "unknown",
+        "detail": "",
+    }
+
+    if server_type == "http":
+        url = server.get("url", "")
+        info["url"] = url
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(url)
+                # MCP servers may return various codes; a connection success is enough
+                info["status"] = "ok"
+                info["detail"] = f"HTTP {resp.status_code}"
+        except httpx.ConnectError:
+            info["status"] = "error"
+            info["detail"] = "Connection refused"
+        except httpx.TimeoutException:
+            info["status"] = "error"
+            info["detail"] = "Timeout"
+        except Exception as e:
+            info["status"] = "error"
+            info["detail"] = str(e)[:80]
+    else:
+        # stdio type — check if command binary exists on PATH
+        command = server.get("command", "")
+        args = server.get("args", [])
+        info["command"] = command + (" " + " ".join(args) if args else "")
+        info["env"] = list(server.get("env", {}).keys())
+        if command and shutil.which(command):
+            info["status"] = "ok"
+            info["detail"] = f"`{command}` found"
+        elif command:
+            info["status"] = "error"
+            info["detail"] = f"`{command}` not found in PATH"
+        else:
+            info["status"] = "error"
+            info["detail"] = "No command configured"
+
+    return info
+
+
 @app.get("/api/config")
 async def get_config():
-    """Return current MCP servers and skills configuration."""
+    """Return current MCP servers and skills configuration with live status."""
     config = _get_config()
-    mcp_list = []
-    for name, server in config.mcp_servers.items():
-        mcp_list.append({
-            "name": name,
-            "command": server.get("command", ""),
-            "args": server.get("args", []),
-            "env": list(server.get("env", {}).keys()),  # keys only, hide values
-        })
+
+    # Check all MCP servers concurrently
+    tasks = [
+        _check_mcp_server(name, server)
+        for name, server in config.mcp_servers.items()
+    ]
+    mcp_list = await asyncio.gather(*tasks)
+
     skill_list = [{"name": s.name, "description": s.description} for s in config.skills]
     return {
         "model": config.model,
-        "mcp_servers": mcp_list,
+        "mcp_servers": list(mcp_list),
         "skills": skill_list,
     }
 
