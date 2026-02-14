@@ -54,7 +54,23 @@ HTML_PAGE = """<!DOCTYPE html>
     flex-shrink: 0;
     text-align: center;
     letter-spacing: 0.5px;
+    position: relative;
   }
+  #config-btn {
+    position: absolute;
+    right: 20px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(255,255,255,0.15);
+    border: 1px solid rgba(255,255,255,0.25);
+    color: #fff;
+    padding: 6px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  #config-btn:hover { background: rgba(255,255,255,0.25); }
   .container {
     flex: 1;
     display: flex;
@@ -133,10 +149,122 @@ HTML_PAGE = """<!DOCTYPE html>
     border-top: 1px solid #e0e0e0;
     background: #fff;
   }
+  /* Drawer overlay & panel */
+  #drawer-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.3);
+    z-index: 100;
+  }
+  #drawer-overlay.open { display: block; }
+  #drawer {
+    position: fixed;
+    top: 0;
+    right: -420px;
+    width: 400px;
+    max-width: 85vw;
+    height: 100vh;
+    background: #fff;
+    box-shadow: -4px 0 20px rgba(0,0,0,0.12);
+    z-index: 101;
+    transition: right 0.3s ease;
+    display: flex;
+    flex-direction: column;
+  }
+  #drawer.open { right: 0; }
+  #drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    background: #1a1a2e;
+    color: #fff;
+    flex-shrink: 0;
+  }
+  #drawer-header h2 { font-size: 16px; font-weight: 600; margin: 0; }
+  #drawer-close {
+    background: none;
+    border: none;
+    color: #fff;
+    font-size: 22px;
+    cursor: pointer;
+    padding: 0 4px;
+    line-height: 1;
+  }
+  #drawer-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px;
+  }
+  .drawer-section { margin-bottom: 24px; }
+  .drawer-section h3 {
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #888;
+    margin-bottom: 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #eee;
+  }
+  .drawer-model {
+    display: inline-block;
+    background: #f0f4ff;
+    color: #0052cc;
+    padding: 4px 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .config-card {
+    background: #f8f9fb;
+    border: 1px solid #e8eaee;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+  }
+  .config-card .card-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: #222;
+    margin-bottom: 4px;
+  }
+  .config-card .card-detail {
+    font-size: 12px;
+    color: #888;
+    font-family: "SF Mono", "Fira Code", monospace;
+    word-break: break-all;
+  }
+  .config-card .card-desc {
+    font-size: 13px;
+    color: #555;
+    margin-top: 4px;
+  }
+  .empty-hint {
+    color: #bbb;
+    font-size: 13px;
+    font-style: italic;
+  }
 </style>
 </head>
 <body>
-<header>DingAssistant WebUI</header>
+<header>
+  DingAssistant WebUI
+  <button id="config-btn" onclick="toggleDrawer()">&#9881; Config</button>
+</header>
+<div id="drawer-overlay" onclick="toggleDrawer()"></div>
+<div id="drawer">
+  <div id="drawer-header">
+    <h2>Configuration</h2>
+    <button id="drawer-close" onclick="toggleDrawer()">&times;</button>
+  </div>
+  <div id="drawer-body">
+    <div class="drawer-section" id="section-model"></div>
+    <div class="drawer-section" id="section-mcp"></div>
+    <div class="drawer-section" id="section-skills"></div>
+  </div>
+</div>
 <div class="container">
 <div id="chat"></div>
 </div>
@@ -264,6 +392,73 @@ function sendMessage() {
 
 // Focus input on load
 msgInput.focus();
+
+// --- Drawer logic ---
+const drawer = document.getElementById('drawer');
+const overlay = document.getElementById('drawer-overlay');
+let drawerLoaded = false;
+
+function toggleDrawer() {
+  const open = drawer.classList.toggle('open');
+  overlay.classList.toggle('open', open);
+  if (open && !drawerLoaded) loadConfig();
+}
+
+async function loadConfig() {
+  try {
+    const res = await fetch('/api/config');
+    const data = await res.json();
+    renderConfig(data);
+    drawerLoaded = true;
+  } catch (e) {
+    document.getElementById('drawer-body').innerHTML = '<p style="color:#c00">Failed to load configuration.</p>';
+  }
+}
+
+function renderConfig(data) {
+  // Model
+  const modelEl = document.getElementById('section-model');
+  modelEl.innerHTML = '<h3>Model</h3>' +
+    (data.model ? '<span class="drawer-model">' + escHtml(data.model) + '</span>' : '<span class="empty-hint">Default</span>');
+
+  // MCP Servers
+  const mcpEl = document.getElementById('section-mcp');
+  let mcpHtml = '<h3>MCP Servers (' + data.mcp_servers.length + ')</h3>';
+  if (data.mcp_servers.length === 0) {
+    mcpHtml += '<span class="empty-hint">No MCP servers configured</span>';
+  } else {
+    data.mcp_servers.forEach(s => {
+      const cmd = s.command + (s.args.length ? ' ' + s.args.join(' ') : '');
+      mcpHtml += '<div class="config-card">' +
+        '<div class="card-name">' + escHtml(s.name) + '</div>' +
+        '<div class="card-detail">' + escHtml(cmd) + '</div>' +
+        (s.env.length ? '<div class="card-detail" style="margin-top:3px">env: ' + escHtml(s.env.join(', ')) + '</div>' : '') +
+        '</div>';
+    });
+  }
+  mcpEl.innerHTML = mcpHtml;
+
+  // Skills
+  const skillEl = document.getElementById('section-skills');
+  let skillHtml = '<h3>Skills (' + data.skills.length + ')</h3>';
+  if (data.skills.length === 0) {
+    skillHtml += '<span class="empty-hint">No skills discovered</span>';
+  } else {
+    data.skills.forEach(s => {
+      skillHtml += '<div class="config-card">' +
+        '<div class="card-name">' + escHtml(s.name) + '</div>' +
+        (s.description ? '<div class="card-desc">' + escHtml(s.description) + '</div>' : '') +
+        '</div>';
+    });
+  }
+  skillEl.innerHTML = skillHtml;
+}
+
+function escHtml(str) {
+  const d = document.createElement('div');
+  d.textContent = str;
+  return d.innerHTML;
+}
 </script>
 </body>
 </html>"""
@@ -272,6 +467,26 @@ msgInput.focus();
 @app.get("/", response_class=HTMLResponse)
 async def index():
     return HTML_PAGE
+
+
+@app.get("/api/config")
+async def get_config():
+    """Return current MCP servers and skills configuration."""
+    config = _get_config()
+    mcp_list = []
+    for name, server in config.mcp_servers.items():
+        mcp_list.append({
+            "name": name,
+            "command": server.get("command", ""),
+            "args": server.get("args", []),
+            "env": list(server.get("env", {}).keys()),  # keys only, hide values
+        })
+    skill_list = [{"name": s.name, "description": s.description} for s in config.skills]
+    return {
+        "model": config.model,
+        "mcp_servers": mcp_list,
+        "skills": skill_list,
+    }
 
 
 @app.get("/api/chat")
