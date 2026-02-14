@@ -8,6 +8,7 @@ from claude_agent_sdk.types import (
     AssistantMessage,
     ClaudeAgentOptions,
     ResultMessage,
+    StreamEvent,
     TextBlock,
     ToolUseBlock,
 )
@@ -23,13 +24,15 @@ async def stream_claude_response(
 ) -> AsyncIterator[str]:
     """Stream text chunks from Claude Agent SDK.
 
-    Yields text strings as Claude generates them. Tool use is indicated
-    with a markdown blockquote line.
+    Yields text strings as Claude generates them token-by-token via
+    StreamEvent (partial messages). Falls back to full AssistantMessage
+    blocks for non-text content.
     """
     options = ClaudeAgentOptions(
         system_prompt=system_prompt,
         permission_mode="bypassPermissions",
         max_turns=25,
+        include_partial_messages=True,
     )
     if mcp_servers:
         options.mcp_servers = mcp_servers
@@ -38,19 +41,23 @@ async def stream_claude_response(
 
     try:
         async for message in query(prompt=prompt, options=options):
-            if isinstance(message, AssistantMessage):
+            if isinstance(message, StreamEvent):
+                event = message.event
+                event_type = event.get("type", "")
+                if event_type == "content_block_delta":
+                    delta = event.get("delta", {})
+                    if delta.get("type") == "text_delta":
+                        yield delta.get("text", "")
+            elif isinstance(message, AssistantMessage):
+                # Handle tool use blocks (not covered by stream events)
                 for block in message.content:
-                    if isinstance(block, TextBlock):
-                        yield block.text
-                    elif isinstance(block, ToolUseBlock):
+                    if isinstance(block, ToolUseBlock):
                         yield f"\n> Using tool: {block.name}\n"
             elif isinstance(message, ResultMessage):
-                cost = message.total_cost_usd
-                turns = message.num_turns
                 logger.info(
                     "Claude finished: turns=%s, cost=$%s, error=%s",
-                    turns,
-                    cost,
+                    message.num_turns,
+                    message.total_cost_usd,
                     message.is_error,
                 )
                 if message.is_error and message.result:
