@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""DingTalk chatbot powered by Claude Agent SDK."""
+"""DingTalk chatbot powered by Claude Agent SDK.
+
+Usage:
+    python bot.py          Start the DingTalk bot
+    python bot.py --tui    Start the interactive TUI chat
+"""
 
 import logging
-
-import dingtalk_stream
-
-from config import load_config
-from dingtalk_handler import ClaudeAgentHandler
+import sys
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
 
-def main():
+def run_dingtalk_bot():
+    """Start the DingTalk stream bot."""
+    import dingtalk_stream
+
+    from config import load_config
+    from dingtalk_handler import ClaudeAgentHandler
+
     config = load_config()
 
     if not config.client_id or not config.client_secret:
@@ -30,6 +37,14 @@ def main():
 
     logger.info("Bot started, waiting for messages...")
     client.start_forever()
+
+
+def main():
+    if "--tui" in sys.argv:
+        from tui import main as tui_main
+        tui_main()
+    else:
+        run_dingtalk_bot()
 
 
 if __name__ == "__main__":
