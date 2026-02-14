@@ -2,8 +2,9 @@
 """DingTalk chatbot powered by Claude Agent SDK.
 
 Usage:
-    python bot.py          Start the DingTalk bot
-    python bot.py --tui    Start the interactive TUI chat
+    python bot.py            Start the DingTalk bot
+    python bot.py --tui      Start the interactive TUI chat
+    python bot.py --webui    Start the WebUI chat server
 """
 
 import logging
@@ -43,6 +44,9 @@ def main():
     if "--tui" in sys.argv:
         from tui import main as tui_main
         tui_main()
+    elif "--webui" in sys.argv:
+        from webui import main as webui_main
+        webui_main()
     else:
         run_dingtalk_bot()
 
